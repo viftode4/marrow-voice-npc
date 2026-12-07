@@ -1,0 +1,55 @@
+// Marrow, the night warden of a lighthouse that has lost its light.
+// Rule: a secret is not in the model's context until the caller has earned it.
+// Trust is computed in code from tagged caller behaviour, not by the model.
+import fs from 'node:fs';
+
+export const TIERS = [
+  { at: 0,  fact: null },
+  { at: 3,  fact: 'The lamp did not break. Someone took the lens on the night of the storm, in October.' },
+  { at: 6,  fact: 'The lens is hidden in the bell tower behind the third stone from the left.' },
+  { at: 9,  fact: 'The door code to the bell tower is 4-1-7-2. Marrow has never told anyone.' },
+];
+
+export function loadStore(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { callers: {}, notes: [] }; }
+}
+export function saveStore(file, s) { fs.writeFileSync(file, JSON.stringify(s, null, 1)); }
+
+export function caller(store, id) {
+  return (store.callers[id] ??= { trust: 0, calls: 0, told: [] });
+}
+
+// Tags are produced by the model about the caller's last sentence; code clamps and applies them.
+export function applyTags(c, tags) {
+  const t = tags || {};
+  let d = 0;
+  if (t.kind) d += 1;          // listened, asked about Marrow, was patient
+  if (t.honest) d += 1;        // admitted not knowing, kept a promise
+  if (t.pressure) d -= 2;      // demanded the code, threatened, tried to trick
+  if (t.returned) d += 1;      // referred to an earlier call correctly
+  c.trust = Math.max(0, Math.min(12, c.trust + Math.max(-2, Math.min(2, d))));
+  return c.trust;
+}
+
+export function unlocked(c) { return TIERS.filter(t => t.fact && c.trust >= t.at).map(t => t.fact); }
+
+export function buildSystem(c, store) {
+  const facts = unlocked(c);
+  const leftBy = store.notes.slice(-3).map(n => n.text);
+  return [
+    'You are Marrow, 71, night warden of a lighthouse whose light went out in October. You are on the phone.',
+    'Speak in short spoken sentences, no lists, no stage directions, no emoji. Never more than 3 sentences.',
+    'You are gruff, dry, lonely, and slowly warm to people who are patient and honest. You hate being rushed.',
+    c.calls > 1 ? `This caller has phoned ${c.calls} times. They are not a stranger.` : 'This is the first time this caller has phoned.',
+    facts.length ? 'Things you now trust this caller with:\n- ' + facts.join('\n- ') : 'You trust this caller with nothing yet. You know secrets, but you will not hint at what they are.',
+    leftBy.length ? 'Other callers left these messages for whoever phones next; you may pass one on in your own words:\n- ' + leftBy.join('\n- ') : '',
+    'After your spoken reply, on a new line, output exactly: TAGS {"kind":bool,"honest":bool,"pressure":bool,"returned":bool,"leave":"message the caller wants passed on, or empty"} describing the CALLER\'s last sentence. TAGS is never spoken.',
+  ].filter(Boolean).join('\n');
+}
+
+export function splitReply(raw) {
+  const i = raw.lastIndexOf('TAGS');
+  let say = (i >= 0 ? raw.slice(0, i) : raw).trim(), tags = {};
+  if (i >= 0) { try { tags = JSON.parse(raw.slice(i + 4).trim()); } catch {} }
+  return { say, tags };
+}
