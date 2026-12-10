@@ -1,9 +1,10 @@
 // Bring your own model. Anthropic if ANTHROPIC_API_KEY is set; otherwise a scripted stand-in for tests.
-export async function complete(system, history) {
+export async function complete(system, history, { signal } = {}) {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) return scripted(system, history);
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000),
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
     body: JSON.stringify({ model: process.env.MARROW_MODEL || 'claude-haiku-5-5', max_tokens: 220, system, messages: history }),
   });

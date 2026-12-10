@@ -1,42 +1,141 @@
 import http from 'node:http';
-import { WebSocketServer } from 'ws';
-import { loadStore, saveStore, caller, applyTags, buildSystem, splitReply, unlocked } from './game.js';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { WebSocket, WebSocketServer } from 'ws';
+import { loadStore, saveStore, caller, applyTags, buildSystem, splitReply } from './game.js';
 import { complete } from './llm.js';
 
-const STORE = process.env.STORE || new URL('./data/store.json', import.meta.url).pathname;
-const PORT = +(process.env.PORT || 8080);
-const store = loadStore(STORE);
+const GREETING = "Lighthouse. Who's calling at this hour? If it’s the bell you're calling about, say so.";
+const BELL_REPLY = "There's a light out on the water. A boat, I think. If I ring the bell, it'll know where the rocks are. There. I've rung it.";
+const BELL_RUNG = /\brung it\b/i;
+const STOP_BELL = /\b(wait|hold|stop|don['’]?t|do not|not yet)\b/i;
 
-const server = http.createServer((req, res) => {
-  if (req.url.startsWith('/twiml')) {
-    const host = process.env.PUBLIC_HOST || req.headers.host;
+function validUpgrade(signature, host, token) {
+  if (typeof signature !== 'string') return false;
+  const actual = Buffer.from(signature);
+  return ['wss', 'https'].some(protocol => ['', '/'].some(suffix => {
+    const expected = createHmac('sha1', token)
+      .update(`${protocol}://${host}/relay${suffix}`)
+      .digest('base64');
+    return actual.length === expected.length && timingSafeEqual(actual, Buffer.from(expected));
+  }));
+}
+
+export function createServer({
+  storePath = process.env.STORE || fileURLToPath(new URL('./data/store.json', import.meta.url)),
+  publicHost = process.env.PUBLIC_HOST,
+  authToken = process.env.TWILIO_AUTH_TOKEN,
+  generate = complete,
+} = {}) {
+  if (publicHost && (!/^[\w.-]+(?::\d+)?$/.test(publicHost) || !authToken)) {
+    throw new Error('Public mode requires a valid PUBLIC_HOST and TWILIO_AUTH_TOKEN.');
+  }
+  const store = loadStore(storePath);
+  const server = http.createServer((req, res) => {
+    if (req.url.split('?')[0] !== '/twiml') {
+      res.writeHead(404).end();
+      return;
+    }
+    const host = publicHost || 'localhost';
     res.setHeader('content-type', 'text/xml');
     res.end(`<?xml version="1.0" encoding="UTF-8"?><Response><Connect>
-<ConversationRelay url="wss://${host}/relay" welcomeGreeting="Lighthouse. ... Who's calling at this hour?" voice="en-GB-Neural2-B" interruptible="true" dtmfDetection="false"/>
+<ConversationRelay url="wss://${host}/relay" welcomeGreeting="${GREETING}" ttsProvider="Google" voice="en-GB-Neural2-B" language="en-GB" interruptible="speech" welcomeGreetingInterruptible="speech" reportInputDuringAgentSpeech="speech" echoPromptFiltering="true"/>
 </Connect></Response>`);
-  } else { res.statusCode = 404; res.end(); }
-});
-const wss = new WebSocketServer({ server, path: '/relay' });
-
-wss.on('connection', ws => {
-  let c, id, history = [];
-  const send = (text, last = true) => ws.send(JSON.stringify({ type: 'text', token: text, last }));
-  ws.on('message', async raw => {
-    const m = JSON.parse(raw);
-    if (m.type === 'setup') { id = m.from || 'anon'; c = caller(store, id); c.calls++; saveStore(STORE, store); }
-    else if (m.type === 'interrupt') { /* Twilio already stopped speech; keep what was spoken in history */ }
-    else if (m.type === 'prompt' && c) {
-      history.push({ role: 'user', content: m.voicePrompt });
-      try {
-        const { say, tags } = splitReply(await complete(buildSystem(c, store), history));
-        history.push({ role: 'assistant', content: say });
-        applyTags(c, tags);
-        if (tags.leave) store.notes.push({ text: String(tags.leave).slice(0, 200), from: id.slice(-4) });
-        saveStore(STORE, store);
-        send(say || 'Hm.');
-      } catch (e) { send('The line is bad. Say that again.'); }
-    }
   });
-});
-if (process.argv[1] === new URL(import.meta.url).pathname) server.listen(PORT, () => console.log('marrow on', PORT));
-export { server };
+  const wss = new WebSocketServer({
+    server,
+    path: '/relay',
+    maxPayload: 16_384,
+    verifyClient: ({ req }) => !publicHost || validUpgrade(req.headers['x-twilio-signature'], publicHost, authToken),
+  });
+
+  wss.on('connection', ws => {
+    let c, pending, speaking, bell = 'new';
+    const history = [];
+    function send(text, isBell = false) {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      speaking = { role: 'assistant', content: text };
+      history.push(speaking);
+      ws.send(JSON.stringify({ type: 'text', token: text, last: true, interruptible: true }));
+      if (isBell) bell = 'speaking';
+    }
+
+    ws.on('error', () => pending?.abort());
+    ws.on('close', () => pending?.abort());
+    ws.on('message', async raw => {
+      let m;
+      try { m = JSON.parse(raw); } catch { return; }
+      if (!m || typeof m !== 'object') return;
+      if (m.type === 'setup' && !c) {
+        const number = typeof m.from === 'string' && /^\+\d+$/.test(m.from) ? m.from : undefined;
+        const id = number && publicHost ? createHmac('sha256', authToken).update(number).digest('hex') : number;
+        c = id ? caller(store, id) : { trust: 0, calls: 0 };
+        c.calls++;
+        try {
+          saveStore(storePath, store);
+        } catch {
+          send('The line is bad tonight. Try me again.');
+          ws.close(1011);
+        }
+      } else if (m.type === 'interrupt' && speaking) {
+        const heard = typeof m.utteranceUntilInterrupt === 'string' ? m.utteranceUntilInterrupt : '';
+        if (bell === 'speaking') {
+          bell = BELL_RUNG.test(heard) ? 'rung' : 'cut';
+        }
+        // The relay reports what played. Keep only that fragment in the conversation.
+        speaking.content = heard;
+        if (!heard) history.pop();
+        speaking = undefined;
+      } else if (m.type === 'prompt' && c && m.last === true && typeof m.voicePrompt === 'string') {
+        const prompt = m.voicePrompt.trim();
+        if (!prompt) return;
+        pending?.abort();
+        speaking = undefined;
+        history.push({ role: 'user', content: prompt });
+        if (bell === 'new' && /\bbell\b/i.test(prompt) && !/\bcode\b/i.test(prompt)) {
+          send(BELL_REPLY, true);
+          return;
+        }
+        if (bell === 'cut') {
+          if (STOP_BELL.test(prompt)) {
+            bell = 'held';
+            send("All right. My hand's off the rope. Listen. The light out there has stopped moving too.");
+          } else {
+            bell = 'rung';
+            send("There. I rang it. The light's coming straight for us.");
+          }
+          return;
+        }
+        if (bell === 'speaking') bell = 'rung';
+        if (bell === 'rung' && STOP_BELL.test(prompt)) {
+          send("Too late. I rang it. The light's coming straight for us.");
+          return;
+        }
+
+        const turn = new AbortController();
+        pending = turn;
+        try {
+          const { say, tags } = splitReply(await generate(buildSystem(c, store), history.slice(), { signal: turn.signal }));
+          if (turn.signal.aborted) return;
+          applyTags(c, tags);
+          if (tags.leave) store.notes.push({ text: String(tags.leave).slice(0, 200) });
+          saveStore(storePath, store);
+          send(say || 'Hm.');
+        } catch {
+          if (!turn.signal.aborted) send('The line is bad. Say that again.');
+        } finally {
+          if (pending === turn) pending = undefined;
+        }
+      }
+    });
+  });
+  return server;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const port = Number(process.env.PORT || 8080);
+  if (process.env.PUBLIC_HOST && !process.env.ANTHROPIC_API_KEY) {
+    throw new Error('Public mode requires ANTHROPIC_API_KEY.');
+  }
+  createServer().listen(port, '127.0.0.1', () => console.log('marrow on', port));
+}

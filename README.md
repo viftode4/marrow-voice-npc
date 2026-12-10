@@ -1,19 +1,32 @@
-# Marrow: a lighthouse keeper you phone at night
+# Marrow, the lighthouse keeper
 
-A voice NPC for the Twilio Voice AI Hackathon, Track 2. Built on Twilio ConversationRelay.
+Marrow answers the lighthouse telephone after midnight. There's a light on the water. He thinks it's a boat. When he reaches for the bell, you can speak up and change what happens.
 
-Marrow is the night warden of a lighthouse whose light went out in October. He knows where the lens is and what opens the bell tower. He will not tell a caller who rushes him.
+Built for Track 2 of the Twilio Voice AI Hackathon with Twilio ConversationRelay. The bell scene uses Twilio's interruption event to check what the caller heard. In other conversations, Marrow likewise remembers only the part of his own response that played.
 
-## What is different
-- **Secrets are not in the model's context until earned.** Trust is a number kept in code (`game.js`). The model only tags the caller's last sentence (kind, honest, pressure, returned); code applies the change and decides which facts go into the next prompt. A caller cannot talk the model into revealing what it was never given. `test/sim.js` checks this.
-- **He remembers you.** Trust and call count are stored per caller number. Phone again and he knows.
-- **Callers leave messages for each other.** What one caller asks him to pass on may be repeated, in his words, to the next.
+Marrow remembers recognized phone callers between calls. Patient conversation earns trust. The server decides which facts the model can see on each turn. The model describes how the caller spoke, and the server applies the trust rules.
 
-## Run
+## Run locally
+
+```sh
+npm ci
+npm test
+node server.js
 ```
-npm i
-ANTHROPIC_API_KEY=... PUBLIC_HOST=your.host node server.js
-```
-Point a Twilio number's voice webhook at `https://your.host/twiml`. Without a key a scripted stand-in answers, for tests only: `node test/sim.js`.
+
+The local tests exercise the ConversationRelay message protocol with simulated callers. The server can reply with a scripted stand-in locally. Use Node.js 22 or newer.
+
+## Connect a phone number
+
+1. Enable Conversation Relay on a Twilio account and use a voice-capable number dedicated to the demo. Twilio documents the account setting and number configuration in its [Conversation Relay onboarding guide](https://www.twilio.com/docs/voice/conversationrelay/onboarding). The [hackathon rules](https://twilio.devpost.com/rules) explain trial limits and promo credits.
+2. Run `node server.js` with `PUBLIC_HOST` set to the phone demo hostname, `TWILIO_AUTH_TOKEN` set to the token of the Twilio account that owns the number, and `ANTHROPIC_API_KEY` set in the host's secret environment. The optional `MARROW_MODEL` variable overrides the default Haiku model. The server listens on loopback at port 8080 by default. Terminate TLS at a proxy on the same host and forward HTTPS and WebSocket upgrades.
+3. Set the number's incoming voice handler to send a POST to `https://<PUBLIC_HOST>/twiml`. That handler returns the TwiML for `wss://<PUBLIC_HOST>/relay`. The relay accepts WebSocket upgrades signed by Twilio.
+4. Put the optional `STORE` path on a persistent private volume. Public mode derives a pseudonymous caller key from the calling number and the Twilio token. Key rotation starts new caller histories. The server stores game state and intentionally left messages.
+
+## Live demo
+
+Start with the call already ringing. Ask, “What's that bell for?” When Marrow says he is about to ring it, cut in with “Wait, don't ring it.” Hear Marrow take his hand off the rope and describe what changes outside. Place a second call and wait through the whole warning before saying the same thing. Use the two outcomes in the video to show why the interaction needs a phone conversation.
+
+The demo video needs a real call on the configured Twilio number. Capture both sides, the elapsed time between the interruption and Marrow's reply, and the commit used for the call. Keep the edit under three minutes for Devpost.
 
 MIT licence.

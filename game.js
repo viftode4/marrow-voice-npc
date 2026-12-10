@@ -2,6 +2,7 @@
 // Rule: a secret is not in the model's context until the caller has earned it.
 // Trust is computed in code from tagged caller behaviour, not by the model.
 import fs from 'node:fs';
+import { dirname } from 'node:path';
 
 export const TIERS = [
   { at: 0,  fact: null },
@@ -13,7 +14,12 @@ export const TIERS = [
 export function loadStore(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { callers: {}, notes: [] }; }
 }
-export function saveStore(file, s) { fs.writeFileSync(file, JSON.stringify(s, null, 1)); }
+export function saveStore(file, s) {
+  fs.mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const next = `${file}.tmp`;
+  fs.writeFileSync(next, JSON.stringify(s, null, 1), { mode: 0o600 });
+  fs.renameSync(next, file);
+}
 
 export function caller(store, id) {
   return (store.callers[id] ??= { trust: 0, calls: 0, told: [] });
