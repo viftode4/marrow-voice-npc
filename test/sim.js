@@ -59,6 +59,22 @@ test('two callers hear different outcomes depending on when they interrupt', { t
   }
 });
 
+test('ordinary replies to the greeting open the scene or stop the bell immediately', async t => {
+  const { connect } = await fixture(t, { generate: async system =>
+    system.includes('the light on the water stopped moving') ? 'It has stopped.' : 'I hear you.' });
+  for (const prompt of ['What is that light?', 'Can I help?', 'What do you see?']) {
+    const { reply } = await connect();
+    assert.match(await reply(prompt), /boat/);
+  }
+  const { send, reply } = await connect();
+  assert.match(await reply('What is that light?'), /boat/);
+  send({ type: 'interrupt', utteranceUntilInterrupt: "There. I've rung" });
+  assert.match(await reply("Wait, don't ring it."), /Too late/);
+  const early = await connect();
+  assert.match(await early.reply('Please do not ring the bell.'), /off the rope/);
+  assert.equal(await early.reply('Where is it now?'), 'It has stopped.');
+});
+
 test('the model gets the heard fragment and sees no unearned door code', async t => {
   const seen = [];
   const { connect } = await fixture(t, { generate: async (system, history) => {

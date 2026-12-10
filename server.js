@@ -5,10 +5,14 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { loadStore, saveStore, caller, applyTags, buildSystem, splitReply } from './game.js';
 import { complete, usesGroq } from './llm.js';
 
-const GREETING = "Lighthouse. Who's calling at this hour? If it’s the bell you're calling about, say so.";
+const GREETING = "Lighthouse. There's a light out past the rocks. I've got my hand on the bell rope.";
 const BELL_REPLY = "There's a light out on the water. A boat, I think. If I ring the bell, it'll know where the rocks are. There. I've rung it.";
-const BELL_RUNG = /\brung it\b/i;
+const BELL_HELD = "All right. My hand's off the rope. Listen. The light out there has stopped moving too.";
+const BELL_RUNG = /\brung\b/i;
+const ASK_WHAT_HAPPENED = /\b(bell|rocks|boat|out there|on the water|what (?:do you see|are you seeing|(?:can|should) i do)|(?:can|how can) i help)\b/i;
+const ASK_ABOUT_LIGHT = /\b(that light|the light out|what light|what(?:'s| is) the light)\b/i;
 const STOP_BELL = /\b(wait|hold|stop|don['’]?t|do not|not yet)\b/i;
+const STOP_FROM_GREETING = /\b(?:don['’]?t|do not|stop|hold off)\b.{0,30}\b(?:ring|bell|rope)\b|^(?:wait|hold on|not yet|stop)[.!? ]*$/i;
 
 function validUpgrade(signature, host, token) {
   if (typeof signature !== 'string') return false;
@@ -92,14 +96,21 @@ export function createServer({
         pending?.abort();
         speaking = undefined;
         history.push({ role: 'user', content: prompt });
-        if (bell === 'new' && /\bbell\b/i.test(prompt) && !/\bcode\b/i.test(prompt)) {
-          send(BELL_REPLY, true);
-          return;
+        if (bell === 'new') {
+          if (STOP_FROM_GREETING.test(prompt)) {
+            bell = 'held';
+            send(BELL_HELD);
+            return;
+          }
+          if (!/\bcode\b/i.test(prompt) && (ASK_WHAT_HAPPENED.test(prompt) || ASK_ABOUT_LIGHT.test(prompt))) {
+            send(BELL_REPLY, true);
+            return;
+          }
         }
         if (bell === 'cut') {
           if (STOP_BELL.test(prompt)) {
             bell = 'held';
-            send("All right. My hand's off the rope. Listen. The light out there has stopped moving too.");
+            send(BELL_HELD);
           } else {
             bell = 'rung';
             send("There. I rang it. The light's coming straight for us.");
@@ -115,7 +126,7 @@ export function createServer({
         const turn = new AbortController();
         pending = turn;
         try {
-          const system = buildSystem(c, store, { json: generate === complete && usesGroq() });
+          const system = buildSystem(c, store, { bell, json: generate === complete && usesGroq() });
           const reply = await generate(system, history.slice(), { signal: turn.signal });
           const { say, tags } = typeof reply === 'string' ? splitReply(reply) : reply;
           if (turn.signal.aborted) return;
