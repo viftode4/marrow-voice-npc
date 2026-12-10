@@ -3,7 +3,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { loadStore, saveStore, caller, applyTags, buildSystem, splitReply } from './game.js';
-import { complete } from './llm.js';
+import { complete, usesGroq } from './llm.js';
 
 const GREETING = "Lighthouse. Who's calling at this hour? If it’s the bell you're calling about, say so.";
 const BELL_REPLY = "There's a light out on the water. A boat, I think. If I ring the bell, it'll know where the rocks are. There. I've rung it.";
@@ -115,7 +115,9 @@ export function createServer({
         const turn = new AbortController();
         pending = turn;
         try {
-          const { say, tags } = splitReply(await generate(buildSystem(c, store), history.slice(), { signal: turn.signal }));
+          const system = buildSystem(c, store, { json: generate === complete && usesGroq() });
+          const reply = await generate(system, history.slice(), { signal: turn.signal });
+          const { say, tags } = typeof reply === 'string' ? splitReply(reply) : reply;
           if (turn.signal.aborted) return;
           applyTags(c, tags);
           if (tags.leave) store.notes.push({ text: String(tags.leave).slice(0, 200) });
@@ -134,8 +136,8 @@ export function createServer({
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 8080);
-  if (process.env.PUBLIC_HOST && !process.env.ANTHROPIC_API_KEY) {
-    throw new Error('Public mode requires ANTHROPIC_API_KEY.');
+  if (process.env.PUBLIC_HOST && !process.env.ANTHROPIC_API_KEY && !usesGroq()) {
+    throw new Error('Public mode requires ANTHROPIC_API_KEY or GROQ_API_KEY.');
   }
   createServer().listen(port, '127.0.0.1', () => console.log('marrow on', port));
 }

@@ -39,7 +39,9 @@ export function applyTags(c, tags) {
 
 export function unlocked(c) { return TIERS.filter(t => t.fact && c.trust >= t.at).map(t => t.fact); }
 
-export function buildSystem(c, store) {
+export const tagFields = '"kind":bool,"honest":bool,"pressure":bool,"returned":bool,"leave":"message the caller wants passed on, or empty"';
+
+export function buildSystem(c, store, { json = false } = {}) {
   const facts = unlocked(c);
   const leftBy = store.notes.slice(-3).map(n => n.text);
   return [
@@ -49,7 +51,9 @@ export function buildSystem(c, store) {
     c.calls > 1 ? `This caller has phoned ${c.calls} times. They are not a stranger.` : 'This is the first time this caller has phoned.',
     facts.length ? 'Things you now trust this caller with:\n- ' + facts.join('\n- ') : 'You trust this caller with nothing yet. You know secrets, but you will not hint at what they are.',
     leftBy.length ? 'Other callers left these messages for whoever phones next; you may pass one on in your own words:\n- ' + leftBy.join('\n- ') : '',
-    'After your spoken reply, on a new line, output exactly: TAGS {"kind":bool,"honest":bool,"pressure":bool,"returned":bool,"leave":"message the caller wants passed on, or empty"} describing the CALLER\'s last sentence. TAGS is never spoken.',
+    json
+      ? `Return one JSON object with {"say":"spoken reply",${tagFields}}. All fields except say describe the caller's last sentence. Use real JSON booleans. Only say is spoken.`
+      : `After your spoken reply, on a new line, output exactly: TAGS {${tagFields}} describing the caller's last sentence. TAGS is never spoken.`,
   ].filter(Boolean).join('\n');
 }
 

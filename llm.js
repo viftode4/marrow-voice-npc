@@ -1,10 +1,16 @@
-// Bring your own model. Anthropic if ANTHROPIC_API_KEY is set; otherwise a scripted stand-in for tests.
+export function usesGroq() {
+  return !process.env.ANTHROPIC_API_KEY && Boolean(process.env.GROQ_API_KEY);
+}
+
 export async function complete(system, history, { signal } = {}) {
   const key = process.env.ANTHROPIC_API_KEY;
+  const timeout = AbortSignal.timeout(8000);
+  signal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  if (usesGroq()) return groq(system, history, signal);
   if (!key) return scripted(system, history);
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000),
+    signal,
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
     body: JSON.stringify({ model: process.env.MARROW_MODEL || 'claude-haiku-5-5', max_tokens: 220, system, messages: history }),
   });
@@ -12,6 +18,29 @@ export async function complete(system, history, { signal } = {}) {
   if (!j.content) throw new Error(JSON.stringify(j).slice(0, 200));
   return j.content.map(b => b.text || '').join('');
 }
+
+async function groq(system, history, signal) {
+  const model = process.env.MARROW_MODEL || 'qwen/qwen3.8-27b';
+  const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    signal,
+    headers: { authorization: `Bearer ${process.env.GROQ_API_KEY}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model,
+      messages: [{ role: 'system', content: system }, ...history],
+      response_format: { type: 'json_object' },
+      ...(model === 'qwen/qwen3.8-27b' && { reasoning_effort: 'none' }),
+      max_completion_tokens: 220,
+    }),
+  });
+  if (!response.ok) throw new Error(`Groq returned HTTP ${response.status}`);
+  const data = await response.json();
+  const { say, kind, honest, pressure, returned, leave } = JSON.parse(data.choices[0].message.content);
+  if (typeof say !== 'string' || !say.trim()) throw new Error('Missing spoken reply');
+  return { say, tags: { kind: kind === true, honest: honest === true, pressure: pressure === true,
+    returned: returned === true, leave: typeof leave === 'string' ? leave : '' } };
+}
+
 function scripted(system, history) {
   const last = history.at(-1).content.toLowerCase();
   const kind = /how are you|sorry|take your time|tell me about/.test(last);
