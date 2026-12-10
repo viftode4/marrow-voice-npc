@@ -21,15 +21,20 @@ export async function complete(system, history, { signal } = {}) {
 
 async function groq(system, history, signal) {
   const model = process.env.MARROW_MODEL || 'qwen/qwen3.8-27b';
+  // Keep previous assistant turns in the requested format, including clipped speech.
+  const messages = history.map(message => message.role === 'assistant'
+    ? { role: 'assistant', content: JSON.stringify({ say: message.content }) }
+    : message);
   const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     signal,
     headers: { authorization: `Bearer ${process.env.GROQ_API_KEY}`, 'content-type': 'application/json' },
     body: JSON.stringify({
       model,
-      messages: [{ role: 'system', content: system }, ...history],
+      messages: [{ role: 'system', content: system }, ...messages],
       response_format: { type: 'json_object' },
       ...(model === 'qwen/qwen3.8-27b' && { reasoning_effort: 'none' }),
+      temperature: 0.3,
       max_completion_tokens: 220,
     }),
   });
