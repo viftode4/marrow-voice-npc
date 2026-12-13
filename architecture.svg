@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title description">
+<title id="title">Marrow | How a caller changes the story</title>
+<desc id="description">A telephone connects to Twilio ConversationRelay. The Node.js server receives speech, interruption and keypad events. It handles the bell decision, stores the result, and gives the dialogue model the facts the caller has earned. The same interruption before or after the word rung changes the ending.</desc>
+<defs>
+  <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto-start-reverse"><path fill="#80d9ce" d="M0 0L7 4L0 8Z"/></marker>
+  <linearGradient id="beam"><stop stop-color="#f8c56d" stop-opacity="0"/><stop offset="1" stop-color="#f8c56d" stop-opacity=".48"/></linearGradient>
+  <style>
+    text{font-family:Arial,'Liberation Sans',sans-serif;fill:#f4f2e7}
+    .head{font-family:Georgia,'Liberation Serif',serif;font-size:64px}
+    .tag{font:bold 18px 'Liberation Mono',monospace;letter-spacing:2px;fill:#80d9ce}
+    .label{font-size:29px;font-weight:bold}
+    .body{font-size:23px;fill:#c4d6db}
+    .small{font-size:20px;fill:#c4d6db}
+    .box{fill:#112f3e;stroke:#3e6070;stroke-width:2}
+    .link{stroke:#80d9ce;stroke-width:2.5;fill:none;marker-start:url(#arrow);marker-end:url(#arrow)}
+    .gold{fill:#f8c56d}
+    .line{stroke:#3e6070;stroke-width:2}
+  </style>
+</defs>
+<path fill="#081e2b" d="M0 0h1600v1000H0z"/>
+<text class="tag" x="68" y="58">MARROW   /   TWILIO VOICE AI HACKATHON   /   TRACK 2</text>
+<text class="head" x="66" y="137">The caller decides if the bell rings</text>
+<g transform="translate(1450,85)">
+  <path fill="url(#beam)" d="M-275 -76L-13 -6V6L-275 56Z"/>
+  <path fill="#f4f2e7" d="M-24 73L-14 15H14L24 73ZM-23 8H23V15H-23ZM-20 -13L0 -29L20 -13Z"/>
+  <path fill="#f8c56d" d="M-13 -9H13V5H-13Z"/>
+  <path stroke="#80d9ce" stroke-width="3" fill="none" d="M-85 76q17 -8 34 0t34 0t34 0t34 0t34 0"/>
+</g>
+<path class="line" d="M68 184H1532"/>
+<text x="68" y="228" class="tag">01   THE CALL</text>
+<rect class="box" x="68" y="326" width="220" height="160" rx="14"/>
+<text x="92" y="374" class="label">Caller</text>
+<text x="92" y="418" class="body">Talk, interrupt</text>
+<text x="92" y="451" class="body">or press keys</text>
+<path class="link" d="M299 406H358"/>
+<rect class="box" x="370" y="282" width="316" height="248" rx="14"/>
+<text x="396" y="326" class="tag">TWILIO VOICE</text>
+<text x="396" y="367" class="label">ConversationRelay</text>
+<text x="396" y="413" class="body">Recognizes speech</text>
+<text x="396" y="447" class="body">Plays Marrow’s voice</text>
+<text x="396" y="481" class="body">Reports interruptions</text>
+<path class="link" d="M698 406H855"/>
+<g text-anchor="middle" class="small">
+<text x="776" y="358" class="small">WebSocket</text>
+<text x="776" y="386" class="small">events →</text>
+<text x="776" y="443" class="small">← reply text</text>
+</g>
+<rect x="868" y="260" width="310" height="292" rx="14" fill="#163a43" stroke="#80d9ce" stroke-width="2"/>
+<text x="894" y="306" class="tag">NODE.JS</text>
+<text x="894" y="350" class="label">Story engine</text>
+<text x="894" y="398" class="body">Tracks what played</text>
+<text x="894" y="433" class="body">Resolves the choice</text>
+<text x="894" y="468" class="body">Gates secrets by trust</text>
+<text x="894" y="503" class="body">Checks keypad input</text>
+<path class="link" d="M1190 330H1245"/><path class="link" d="M1190 483H1245"/>
+<rect class="box" x="1257" y="260" width="275" height="138" rx="14"/>
+<text x="1280" y="302" class="label">Qwen on Groq</text>
+<text x="1280" y="342" class="small">Returns dialogue and</text>
+<text x="1280" y="370" class="small">caller behavior tags</text>
+<rect class="box" x="1257" y="414" width="275" height="138" rx="14"/>
+<text x="1280" y="456" class="label">Bell book</text>
+<text x="1280" y="496" class="small">Saves trust and the</text>
+<text x="1280" y="524" class="small">last choice per caller</text>
+<text x="68" y="597" class="small">At pickup, Twilio calls POST /twiml. The server returns the greeting and the address of the live relay.</text>
+<path class="line" d="M68 628H1532"/>
+<text x="68" y="675" class="tag">02   ONE SENTENCE, TWO OUTCOMES</text>
+<text x="68" y="745" style="font:italic 42px 'Liberation Serif',serif">“Wait, don’t ring it.”</text>
+<text x="68" y="796" class="body">The relay reports how far</text>
+<text x="68" y="828" class="body">Marrow got through</text>
+<text x="68" y="860" class="body">“There. I’ve rung it.”</text>
+<path d="M485 791H540M540 748V837M540 748H587M540 837H587" fill="none" stroke="#80d9ce" stroke-width="2.5"/>
+<circle cx="540" cy="791" r="6" fill="#80d9ce"/>
+<text x="615" y="756" class="label gold">Before “rung”</text>
+<text x="615" y="847" class="label gold">After “rung”</text>
+<text x="880" y="756" class="label">He lets go. The light stands still.</text>
+<text x="880" y="847" class="label">Too late. The light comes closer.</text>
+<path class="line" d="M68 906H1532"/>
+<text x="68" y="958" class="body">On the next call, ask “Do you remember me?” Marrow reads the last decision from the bell book.</text>
+</svg>

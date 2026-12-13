@@ -8,6 +8,8 @@ On your next call, ask “Do you remember me?” before asking about the light. 
 
 Marrow remembers recognized phone callers between calls. Patient conversation earns trust. The server decides which facts the model can see on each turn. The model describes how the caller spoke, and the server applies the trust rules.
 
+![Marrow call architecture. Twilio reports the interruption, the server resolves the bell choice and the keeper recalls it on the next call.](architecture.svg)
+
 ## Open the tower
 
 After the bell scene, stay on the line. Ask about the keeper's night, give him time to answer, and be honest about what you heard. Once he trusts you, Marrow reads four numbers. Press them on the phone keypad to let him fetch the lens. Ask him to repeat the keys to start again, or press star to clear a partial entry. A wrong combination lets you retry. The boat takes a different course depending on your earlier choice.
