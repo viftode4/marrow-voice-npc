@@ -311,3 +311,69 @@ test('the October confession is earned and distinguishes the theft from the stor
   assert.equal(await reply('What happened in October?'), 'A dark night.');
   assert.match(await reply('What happened in October?'), /somebody took the lens/);
 });
+
+test('a caller can find the choice by saying hello', async t => {
+  const { connect } = await fixture(t);
+  for (const prompt of ['Hello?', 'Who is this?', 'Hi there.', 'What’s going on?', 'Yes, I can hear you.']) {
+    const { reply } = await connect();
+    assert.match(await reply(prompt), /Marrow.*boat.*rung/i, prompt);
+  }
+});
+
+test('an interrupted warning follows the sense of the instruction', async t => {
+  const { connect } = await fixture(t);
+  const cases = [
+    ['No!', /off the rope/],
+    ['Let go of the rope.', /off the rope/],
+    ["Don't wait, ring it!", /I rang it/],
+    ["Don't stop. Ring the bell.", /I rang it/],
+    ['Hold off!', /off the rope/],
+    ['Wait, don’t ring it!', /off the rope/],
+    ['Go ahead.', /I rang it/],
+    ['What was that?', /Should I ring/],
+    ["I don't know.", /Should I ring/],
+    ['Did you ring it?', /Should I ring/],
+  ];
+  const wrong = [];
+  for (const [words, expected] of cases) {
+    const { send, reply } = await connect();
+    await reply('What bell?');
+    send({ type: 'interrupt', utteranceUntilInterrupt: 'A boat' });
+    if (!expected.test(await reply(words))) wrong.push(words);
+  }
+  assert.deepEqual(wrong, []);
+});
+
+test('a question mid-warning leaves the book untouched until the caller chooses', async t => {
+  const { connect } = await fixture(t);
+  const a = await connect();
+  await a.reply('What bell?');
+  a.send({ type: 'interrupt', utteranceUntilInterrupt: 'A boat' });
+  assert.match(await a.reply('Sorry?'), /Should I ring/);
+  await a.hangUp();
+  const b = await connect();
+  assert.match(await b.reply('Remember me?'), /no entry/);
+  await b.reply('What bell?');
+  b.send({ type: 'interrupt', utteranceUntilInterrupt: 'A boat' });
+  assert.match(await b.reply('Sorry?'), /Should I ring/);
+  assert.match(await b.reply('No.'), /off the rope/);
+  await b.hangUp();
+  assert.match(await (await connect()).reply('Remember me?'), /You stopped me/);
+});
+
+test('clarification is about ringing, even if the caller interrupts it', async t => {
+  const { connect } = await fixture(t);
+  const a = await connect();
+  await a.reply('Hello?');
+  a.send({ type: 'interrupt', utteranceUntilInterrupt: 'Marrow here.' });
+  assert.match(await a.reply('I don’t know.'), /Should I ring/);
+  a.send({ type: 'interrupt', utteranceUntilInterrupt: 'My hand' });
+  assert.match(await a.reply('Yes please.'), /I rang it/);
+  await a.hangUp();
+  const b = await connect();
+  await b.reply('What light?');
+  b.send({ type: 'interrupt', utteranceUntilInterrupt: 'A boat.' });
+  assert.match(await b.reply('What?'), /Should I ring/);
+  await b.hangUp();
+  assert.match(await (await connect()).reply('Remember me?'), /I rang it/);
+});

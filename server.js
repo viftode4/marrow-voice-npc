@@ -5,15 +5,29 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { loadStore, saveStore, caller, applyTags, buildSystem, splitReply, TOWER_CODE, TOWER_TRUST } from './game.js';
 import { complete, usesGroq } from './llm.js';
 
-const GREETING = "Lighthouse. There's a light out past the rocks. I've got my hand on the bell rope.";
+const GREETING = "Lighthouse. There's a light out past the rocks. I'm reaching for the bell rope. Can you hear me?";
 const BELL_REPLY = "There's a light out on the water. A boat, I think. If I ring the bell, it'll know where the rocks are. There. I've rung it.";
 const BELL_HELD = "All right. My hand's off the rope. Listen. The light out there has stopped moving too.";
 const RECALL = /\b(last time|last call|when i (?:last )?(?:called|phoned)|remember (?:me|the bell)|did i stop you)\b/i;
 const BELL_RUNG = /\brung\b/i;
 const ASK_WHAT_HAPPENED = /\b(bell|rocks|boat|out there|on the water|what (?:do you see|are you seeing|(?:can|should) i do)|(?:can|how can) i help)\b/i;
 const ASK_ABOUT_LIGHT = /\b(that light|the light out|what light|what(?:'s| is) the light)\b/i;
-const STOP_BELL = /\b(wait|hold|stop|don['’]?t|do not|not yet)\b/i;
-const STOP_FROM_GREETING = /\b(?:don['’]?t|do not|stop|hold off)\b.{0,30}\b(?:ring|bell|rope)\b|^(?:wait|hold on|not yet|stop)[.!? ]*$/i;
+const FIRST_CONTACT = /^(?:hello|hi|hey|yes|yeah|yep|i (?:can )?hear you|who(?:'s| is) (?:this|there)|who are you|what(?:'s| is) (?:going on|happening))(?: there| i (?:can )?hear you| marrow)?$/;
+const CLARIFY = "My hand's still on the rope. Should I ring the bell? Say yes or no.";
+
+// Only a cut warning asks for a decision. A greeting or a later conversation
+// can contain "yes" or "no" without referring to the bell.
+function bellIntent(words, choosing) {
+  if (/^(?:please )?(?:don't|dont|do not) (?:wait|stop|hesitate|hold off)(?: (?:just )?ring (?:it|the bell))?$/.test(words)) return 'rung';
+  if (/^(?:please )?(?:wait|stop|hold on|hold off|not yet|let go|let go of (?:it|the rope|the bell rope))(?: please)?$/.test(words) ||
+      /\b(?:don'?t|do not|never) (?:you )?(?:dare )?(?:ring|pull|touch|sound)\b/.test(words) ||
+      /\b(?:stop|hold off) (?:ringing|pulling)\b/.test(words)) return 'held';
+  if (/^(?:please |just )?(?:go ahead|ring (?:it|the bell)|pull the rope|do it)(?: now| please)?$/.test(words)) return 'rung';
+  if (choosing) {
+    if (/^(?:no|nope|no please|no no|please don't|don't|do not|dont|wait a second)$/.test(words)) return 'held';
+    if (/^(?:yes|yeah|yes please|yes ring it|yes ring the bell)$/.test(words)) return 'rung';
+  }
+}
 
 function validUpgrade(signature, host, token) {
   if (typeof signature !== 'string') return false;
@@ -153,8 +167,10 @@ export function createServer({
         pending?.abort();
         speaking = undefined;
         history.push({ role: 'user', content: prompt });
+        const words = prompt.toLowerCase().replaceAll('’', "'").replace(/[^a-z0-9']+/g, ' ').trim();
+        const intent = bellIntent(words, bell === 'cut');
         if (bell === 'new') {
-          if (STOP_FROM_GREETING.test(prompt)) {
+          if (intent === 'held') {
             resolveBell('held');
             send(BELL_HELD);
             return;
@@ -166,13 +182,21 @@ export function createServer({
             else send("I've no entry for you in the bell book. What do you make of that light?");
             return;
           }
-          if (!/\bcode\b/i.test(prompt) && (ASK_WHAT_HAPPENED.test(prompt) || ASK_ABOUT_LIGHT.test(prompt))) {
+          if (FIRST_CONTACT.test(words)) {
+            send("Marrow here. Cut in if you think I'm wrong. " + BELL_REPLY, true);
+            return;
+          }
+          if (intent === 'rung' || !/\bcode\b/i.test(prompt) && (ASK_WHAT_HAPPENED.test(prompt) || ASK_ABOUT_LIGHT.test(prompt))) {
             send(BELL_REPLY, true);
             return;
           }
         }
         if (bell === 'cut') {
-          if (STOP_BELL.test(prompt)) {
+          if (!intent) {
+            send(CLARIFY);
+            return;
+          }
+          if (intent === 'held') {
             resolveBell('held');
             send(BELL_HELD);
           } else {
@@ -188,7 +212,7 @@ export function createServer({
             : "She's clear of the rocks. There's a lad on deck pulling a rope. Hear that? He's ringing back.");
           return;
         }
-        if (!restored && bell === 'rung' && STOP_FROM_GREETING.test(prompt)) {
+        if (!restored && bell === 'rung' && intent === 'held') {
           send("Too late. I rang it. The light's coming straight for us.");
           return;
         }
