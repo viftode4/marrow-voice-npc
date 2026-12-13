@@ -4,6 +4,8 @@ Marrow answers the lighthouse telephone after midnight. There's a light on the w
 
 Built for Track 2 of the Twilio Voice AI Hackathon with Twilio ConversationRelay. The bell scene uses Twilio's interruption event to check what the caller heard. In other conversations, Marrow likewise remembers only the part of his own response that played.
 
+On your next call, ask “Do you remember me?” before asking about the light. Marrow keeps a bell book. He remembers your last resolved choice and gives you another night to decide. With caller ID withheld, each call starts fresh. A warning cut short without a decision leaves the previous entry untouched. If you let the warning play, say something afterwards so the relay confirms the turn before you hang up.
+
 Marrow remembers recognized phone callers between calls. Patient conversation earns trust. The server decides which facts the model can see on each turn. The model describes how the caller spoke, and the server applies the trust rules.
 
 ## Run locally

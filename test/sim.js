@@ -21,7 +21,7 @@ async function fixture(t, options = {}) {
     await new Promise(resolve => server.close(resolve));
     await rm(dir, { recursive: true, force: true });
   });
-  async function connect(headers) {
+  async function connect(headers, from = '+31600000000') {
     const ws = new WebSocket(`ws://${host}/relay`, { headers });
     sockets.push(ws);
     await once(ws, 'open');
@@ -36,8 +36,12 @@ async function fixture(t, options = {}) {
       assert.equal(frame.interruptible, true);
       return frame.token;
     };
-    send({ type: 'setup', from: '+31600000000' });
-    return { send, reply };
+    send({ type: 'setup', from });
+    return { send, reply, hangUp: async () => {
+      const closed = once(ws, 'close');
+      ws.close();
+      await closed;
+    } };
   }
   return { connect, host };
 }
@@ -122,4 +126,41 @@ test('public relay rejects unsigned handshakes and accepts a signed one', async 
   const signature = createHmac('sha1', authToken).update(`wss://${publicHost}/relay`).digest('base64');
   const { reply } = await connect({ 'X-Twilio-Signature': signature });
   assert.match(await reply('Tell me about the bell.'), /boat/);
+});
+
+test('the bell book survives a restart and distinguishes past from present', { timeout: 5000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'marrow-book-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const options = { storePath: join(dir, 'book.json'), generate: async system => {
+    assert.match(system, /earlier call this caller stopped/);
+    assert.match(system, /already rang the bell/);
+    return 'Two nights, two choices.';
+  }};
+  const first = await fixture(t, options);
+  const a = await first.connect();
+  const warning = await a.reply('What is that light?');
+  a.send({ type: 'interrupt', utteranceUntilInterrupt: warning.slice(0, 20) });
+  await a.reply('Wait!');
+  const second = await fixture(t, options);
+  const b = await second.connect();
+  assert.match(await b.reply('What happened last time with the bell?'), /You stopped me/);
+  await b.reply('What is that light?');
+  assert.match(await b.reply('Wait!'), /Too late/);
+  assert.match(await b.reply('How is tonight different?'), /Two nights/);
+  const c = await second.connect();
+  assert.match(await c.reply('Remember me?'), /I rang it/);
+  for (const id of ['+31600000001', 'anonymous']) {
+    const stranger = await second.connect(undefined, id);
+    assert.match(await stranger.reply('Remember the bell?'), /no entry/);
+  }
+});
+
+test('a cut warning alone does not invent a decision', { timeout: 5000 }, async t => {
+  const { connect } = await fixture(t);
+  const a = await connect();
+  await a.reply('What light?');
+  a.send({ type: 'interrupt', utteranceUntilInterrupt: "There's a light" });
+  await a.hangUp();
+  const b = await connect();
+  assert.match(await b.reply('Did I stop you?'), /no entry/);
 });

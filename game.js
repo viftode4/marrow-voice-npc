@@ -41,13 +41,16 @@ export function unlocked(c) { return TIERS.filter(t => t.fact && c.trust >= t.at
 
 export const tagFields = '"kind":bool,"honest":bool,"pressure":bool,"returned":bool,"leave":"message the caller wants passed on, or empty"';
 
-export function buildSystem(c, store, { bell, json = false } = {}) {
+export function buildSystem(c, store, { bell, previousBell, json = false } = {}) {
   const facts = unlocked(c);
   const leftBy = store.notes.slice(-3).map(n => n.text);
   return [
     'You are Marrow, 71, night warden of a lighthouse whose light went out in October. You are on the phone.',
     'Speak in short spoken sentences, no lists, no stage directions, no emoji. Never more than 3 sentences.',
     'You are gruff, dry, lonely, and slowly warm to people who are patient and honest. You hate being rushed.',
+    previousBell === 'held' ? 'On an earlier call this caller stopped you from ringing. The light stood still then. Tonight is a fresh encounter.' : '',
+    previousBell === 'rung' ? 'On an earlier call you rang and the light approached. Tonight is a fresh encounter.' : '',
+    bell === 'new' ? 'Your hand is on the rope. The bell has not rung tonight. Do not ring it yourself.' : '',
     bell === 'held' ? 'In this call you took your hand off the bell rope without ringing it. The light on the water stopped moving and remains visible. It is separate from the lighthouse lamp.' : '',
     bell === 'rung' ? 'In this call you already rang the bell, and the light is coming straight toward the lighthouse.' : '',
     c.calls > 1 ? `This caller has phoned ${c.calls} times. They are not a stranger.` : 'This is the first time this caller has phoned.',

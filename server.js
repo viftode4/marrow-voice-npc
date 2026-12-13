@@ -8,6 +8,7 @@ import { complete, usesGroq } from './llm.js';
 const GREETING = "Lighthouse. There's a light out past the rocks. I've got my hand on the bell rope.";
 const BELL_REPLY = "There's a light out on the water. A boat, I think. If I ring the bell, it'll know where the rocks are. There. I've rung it.";
 const BELL_HELD = "All right. My hand's off the rope. Listen. The light out there has stopped moving too.";
+const RECALL = /\b(last time|last call|when i (?:last )?(?:called|phoned)|remember (?:me|the bell)|did i stop you)\b/i;
 const BELL_RUNG = /\brung\b/i;
 const ASK_WHAT_HAPPENED = /\b(bell|rocks|boat|out there|on the water|what (?:do you see|are you seeing|(?:can|should) i do)|(?:can|how can) i help)\b/i;
 const ASK_ABOUT_LIGHT = /\b(that light|the light out|what light|what(?:'s| is) the light)\b/i;
@@ -54,8 +55,18 @@ export function createServer({
   });
 
   wss.on('connection', ws => {
-    let c, pending, speaking, bell = 'new';
+    let c, previousBell, pending, speaking, bell = 'new';
     const history = [];
+    function resolveBell(outcome) {
+      bell = outcome;
+      c.lastBell = outcome;
+      try {
+        saveStore(storePath, store);
+      } catch {
+        console.warn('Could not persist bell outcome.');
+      }
+    }
+
     function send(text, isBell = false) {
       if (ws.readyState !== WebSocket.OPEN) return;
       speaking = { role: 'assistant', content: text };
@@ -74,6 +85,7 @@ export function createServer({
         const number = typeof m.from === 'string' && /^\+\d+$/.test(m.from) ? m.from : undefined;
         const id = number && publicHost ? createHmac('sha256', authToken).update(number).digest('hex') : number;
         c = id ? caller(store, id) : { trust: 0, calls: 0 };
+        previousBell = c.lastBell;
         c.calls++;
         try {
           saveStore(storePath, store);
@@ -84,7 +96,8 @@ export function createServer({
       } else if (m.type === 'interrupt' && speaking) {
         const heard = typeof m.utteranceUntilInterrupt === 'string' ? m.utteranceUntilInterrupt : '';
         if (bell === 'speaking') {
-          bell = BELL_RUNG.test(heard) ? 'rung' : 'cut';
+          if (BELL_RUNG.test(heard)) resolveBell('rung');
+          else bell = 'cut';
         }
         // The relay reports what played. Keep only that fragment in the conversation.
         speaking.content = heard;
@@ -98,8 +111,14 @@ export function createServer({
         history.push({ role: 'user', content: prompt });
         if (bell === 'new') {
           if (STOP_FROM_GREETING.test(prompt)) {
-            bell = 'held';
+            resolveBell('held');
             send(BELL_HELD);
+            return;
+          }
+          if (RECALL.test(prompt)) {
+            if (previousBell === 'held') send("You stopped me. I let go of the rope, and that light stood still. Tonight it's moving again.");
+            else if (previousBell === 'rung') send("I rang it. The light came straight at the tower. Now it's back out by the rocks.");
+            else send("I've no entry for you in the bell book. What do you make of that light?");
             return;
           }
           if (!/\bcode\b/i.test(prompt) && (ASK_WHAT_HAPPENED.test(prompt) || ASK_ABOUT_LIGHT.test(prompt))) {
@@ -109,15 +128,15 @@ export function createServer({
         }
         if (bell === 'cut') {
           if (STOP_BELL.test(prompt)) {
-            bell = 'held';
+            resolveBell('held');
             send(BELL_HELD);
           } else {
-            bell = 'rung';
+            resolveBell('rung');
             send("There. I rang it. The light's coming straight for us.");
           }
           return;
         }
-        if (bell === 'speaking') bell = 'rung';
+        if (bell === 'speaking') resolveBell('rung');
         if (bell === 'rung' && STOP_BELL.test(prompt)) {
           send("Too late. I rang it. The light's coming straight for us.");
           return;
@@ -126,7 +145,7 @@ export function createServer({
         const turn = new AbortController();
         pending = turn;
         try {
-          const system = buildSystem(c, store, { bell, json: generate === complete && usesGroq() });
+          const system = buildSystem(c, store, { bell, previousBell, json: generate === complete && usesGroq() });
           const reply = await generate(system, history.slice(), { signal: turn.signal });
           const { say, tags } = typeof reply === 'string' ? splitReply(reply) : reply;
           if (turn.signal.aborted) return;
