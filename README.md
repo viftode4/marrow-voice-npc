@@ -31,4 +31,16 @@ Start with the call already ringing. Ask, “What's that bell for?” When Marro
 
 The demo video needs a real call on the configured Twilio number. Capture both sides, the elapsed time between the interruption and Marrow's reply, and the commit used for the call. Keep the edit under three minutes for Devpost.
 
+## Capture the choice on video
+
+For a consented demo take only, start the server with `MARROW_TRACE=1`. This subscribes to Twilio's [playback notifications](https://www.twilio.com/docs/voice/twiml/connect/conversationrelay) and prints JSON lines with elapsed server time, a random per-connection session label and game events. The trace omits spoken text, phone numbers and Twilio identifiers. The game store is separate. Keep the trace private and turn capture off after filming.
+
+Save standard output to a private file. Locate the session label for each complete call and enter the position of the warning in the edited video in milliseconds. For a warning starting at 2.5 seconds, run
+
+```sh
+node captions.js "$SESSION" 2500 < take.jsonl > scene.vtt
+```
+
+These WebVTT cues explain the choice. Add spoken captions from the recording separately. Check the cues against the audio before publishing. Server timestamps measure message processing, and the time when someone hears a reply can differ. The tool rejects unresolved scenes and recorded relay or dialogue failures. A playback notification by itself never writes a bell book entry.
+
 MIT licence.

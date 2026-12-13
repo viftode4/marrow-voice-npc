@@ -1,3 +1,4 @@
+import { captions } from '../captions.js';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { once } from 'node:events';
@@ -163,4 +164,66 @@ test('a cut warning alone does not invent a decision', { timeout: 5000 }, async 
   await a.hangUp();
   const b = await connect();
   assert.match(await b.reply('Did I stop you?'), /no entry/);
+});
+
+test('capture follows the relay without printing caller content or assuming playback', { timeout: 5000 }, async t => {
+  const events = [];
+  const { connect, host } = await fixture(t, {
+    trace: row => events.push(row), generate: async () => 'private answer',
+  });
+  assert.match(await (await fetch(`http://${host}/twiml`)).text(), /events="tokens-played"/);
+  const a = await connect();
+  await a.reply('What light?');
+  a.send({ type: 'info', name: 'private name', value: { text: "I've rung it" } });
+  a.send({ type: 'interrupt', utteranceUntilInterrupt: 'private fragment', durationUntilInterruptMs: 1320 });
+  await a.reply('Wait!');
+  await a.reply('private question');
+  await a.hangUp();
+  assert.deepEqual(events.map(e => e.event), [
+    'setup', 'final_prompt', 'warning_sent', 'info', 'interrupt', 'final_prompt', 'held',
+    'reply_sent', 'final_prompt', 'dialogue_ready', 'reply_sent', 'closed',
+  ]);
+  assert.equal(events[4].durationUntilInterruptMs, 1320);
+  assert.equal(events.at(-1).bell, 'held');
+  assert.equal(new Set(events.map(e => e.session)).size, 1);
+  assert.ok(events.every((e, i) => !i || e.ms >= events[i-1].ms));
+  const b = await connect();
+  await b.reply('Remember me?');
+  await b.reply('What light?');
+  await b.reply('Wait!');
+  await b.hangUp();
+  assert.notEqual(events.at(-1).session, events[0].session);
+  assert.equal(events.find(e => e.event === 'recall').outcome, 'held');
+  assert.equal(events.at(-1).bell, 'rung');
+  const early = captions(events, events[0].session, 2500);
+  const late = captions(events, events.at(-1).session, 0);
+  assert.match(early, /The caller cuts in.\nHe lets go/);
+  assert.match(late, /The bell rings/);
+  assert.doesNotMatch(early + late, /private|31600000000|session|Wait!/);
+  assert.throws(() => captions(events.slice(0, -1), events.at(-1).session, 0));
+  assert.doesNotMatch(JSON.stringify(events), /private|31600000000|I've rung|What light|Wait!/);
+});
+
+test('a disconnect while a warning is pending leaves the prior result intact', async t => {
+  const { connect } = await fixture(t);
+  const a = await connect();
+  await a.reply("Don't ring the bell.");
+  await a.hangUp();
+  const b = await connect();
+  await b.reply('What light?');
+  await b.hangUp();
+  const c = await connect();
+  assert.match(await c.reply('What happened last time?'), /You stopped me/);
+});
+
+test('cue timing follows the chosen warning offset and rejects failed takes', () => {
+  const rows = ['setup', 'warning_sent', 'interrupt', 'held', 'closed']
+    .map((event, i) => ({ session: 'take', event, ms: i * 1500, bell: 'held' }));
+  const vtt = captions(rows, 'take', 59000);
+  assert.match(vtt, /00:00:59.000 --> 00:01:00.500/);
+  assert.match(vtt, /00:01:00.500 --> 00:01:02.000/);
+  assert.match(vtt, /00:01:02.000 --> 00:01:05.200/);
+  assert.throws(() => captions(rows.filter(r => r.event !== 'held'), 'take', 0));
+  rows[2].event = 'relay_error';
+  assert.throws(() => captions(rows, 'take', 0));
 });

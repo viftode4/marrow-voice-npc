@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { loadStore, saveStore, caller, applyTags, buildSystem, splitReply } from './game.js';
@@ -31,6 +31,7 @@ export function createServer({
   publicHost = process.env.PUBLIC_HOST,
   authToken = process.env.TWILIO_AUTH_TOKEN,
   generate = complete,
+  trace = process.env.MARROW_TRACE === '1' ? event => console.log(JSON.stringify(event)) : null,
 } = {}) {
   if (publicHost && (!/^[\w.-]+(?::\d+)?$/.test(publicHost) || !authToken)) {
     throw new Error('Public mode requires a valid PUBLIC_HOST and TWILIO_AUTH_TOKEN.');
@@ -44,7 +45,7 @@ export function createServer({
     const host = publicHost || 'localhost';
     res.setHeader('content-type', 'text/xml');
     res.end(`<?xml version="1.0" encoding="UTF-8"?><Response><Connect>
-<ConversationRelay url="wss://${host}/relay" welcomeGreeting="${GREETING}" ttsProvider="Google" voice="en-GB-Neural2-B" language="en-GB" interruptible="speech" welcomeGreetingInterruptible="speech" reportInputDuringAgentSpeech="speech" echoPromptFiltering="true"/>
+<ConversationRelay url="wss://${host}/relay" welcomeGreeting="${GREETING}" ttsProvider="Google" voice="en-GB-Neural2-B" language="en-GB" interruptible="speech" welcomeGreetingInterruptible="speech" reportInputDuringAgentSpeech="speech" echoPromptFiltering="true"${trace ? ' events="tokens-played"' : ''}/>
 </Connect></Response>`);
   });
   const wss = new WebSocketServer({
@@ -57,9 +58,15 @@ export function createServer({
   wss.on('connection', ws => {
     let c, previousBell, pending, speaking, bell = 'new';
     const history = [];
+    const session = trace && randomUUID();
+    const start = performance.now();
+    function record(event, details = {}) {
+      trace?.({ session, ms: Math.round(performance.now() - start), event, ...details });
+    }
     function resolveBell(outcome) {
       bell = outcome;
       c.lastBell = outcome;
+      record(outcome);
       try {
         saveStore(storePath, store);
       } catch {
@@ -73,10 +80,14 @@ export function createServer({
       history.push(speaking);
       ws.send(JSON.stringify({ type: 'text', token: text, last: true, interruptible: true }));
       if (isBell) bell = 'speaking';
+      record(isBell ? 'warning_sent' : 'reply_sent');
     }
 
     ws.on('error', () => pending?.abort());
-    ws.on('close', () => pending?.abort());
+    ws.on('close', () => {
+      pending?.abort();
+      if (c) record('closed', { bell });
+    });
     ws.on('message', async raw => {
       let m;
       try { m = JSON.parse(raw); } catch { return; }
@@ -87,13 +98,22 @@ export function createServer({
         c = id ? caller(store, id) : { trust: 0, calls: 0 };
         previousBell = c.lastBell;
         c.calls++;
+        record('setup');
         try {
           saveStore(storePath, store);
         } catch {
           send('The line is bad tonight. Try me again.');
           ws.close(1011);
         }
+      } else if (m.type === 'info' && c && trace) {
+        // Diagnostic only. Do not equate an info frame with completed playback.
+        record('info', { valueType: typeof m.value });
+      } else if (m.type === 'error' && c) {
+        record('relay_error');
       } else if (m.type === 'interrupt' && speaking) {
+        const duration = m.durationUntilInterruptMs;
+        record('interrupt', Number.isSafeInteger(duration) && duration >= 0
+          ? { durationUntilInterruptMs: duration } : {});
         const heard = typeof m.utteranceUntilInterrupt === 'string' ? m.utteranceUntilInterrupt : '';
         if (bell === 'speaking') {
           if (BELL_RUNG.test(heard)) resolveBell('rung');
@@ -106,6 +126,7 @@ export function createServer({
       } else if (m.type === 'prompt' && c && m.last === true && typeof m.voicePrompt === 'string') {
         const prompt = m.voicePrompt.trim();
         if (!prompt) return;
+        record('final_prompt');
         pending?.abort();
         speaking = undefined;
         history.push({ role: 'user', content: prompt });
@@ -116,6 +137,7 @@ export function createServer({
             return;
           }
           if (RECALL.test(prompt)) {
+            record('recall', { outcome: previousBell || 'unknown' });
             if (previousBell === 'held') send("You stopped me. I let go of the rope, and that light stood still. Tonight it's moving again.");
             else if (previousBell === 'rung') send("I rang it. The light came straight at the tower. Now it's back out by the rocks.");
             else send("I've no entry for you in the bell book. What do you make of that light?");
@@ -152,9 +174,13 @@ export function createServer({
           applyTags(c, tags);
           if (tags.leave) store.notes.push({ text: String(tags.leave).slice(0, 200) });
           saveStore(storePath, store);
+          record('dialogue_ready');
           send(say || 'Hm.');
         } catch {
-          if (!turn.signal.aborted) send('The line is bad. Say that again.');
+          if (!turn.signal.aborted) {
+            record('dialogue_failed');
+            send('The line is bad. Say that again.');
+          }
         } finally {
           if (pending === turn) pending = undefined;
         }
