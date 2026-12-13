@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 export function usesGroq() {
   return !process.env.ANTHROPIC_API_KEY && Boolean(process.env.GROQ_API_KEY);
 }
@@ -21,11 +23,11 @@ export async function complete(system, history, { signal } = {}) {
 
 async function groq(system, history, signal) {
   const model = process.env.MARROW_MODEL || 'qwen/qwen3.8-27b';
-  // Keep previous assistant turns in the requested format, including clipped speech.
-  const messages = history.map(message => message.role === 'assistant'
-    ? { role: 'assistant', content: JSON.stringify({ say: message.content }) }
-    : message);
-  const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+  // A transcript avoids demonstrating partial JSON replies that omit the tags.
+  const messages = [{ role: 'user', content: JSON.stringify({
+    transcript: history.slice(0, -1), caller: history.at(-1).content,
+  }) }];
+  const request = () => fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     signal,
     headers: { authorization: `Bearer ${process.env.GROQ_API_KEY}`, 'content-type': 'application/json' },
@@ -38,6 +40,15 @@ async function groq(system, history, signal) {
       max_completion_tokens: 220,
     }),
   });
+  let response = await request();
+  if (response.status === 429) {
+    const seconds = Number(response.headers.get('retry-after'));
+    if (seconds > 0 && seconds <= 2) {
+      await response.body?.cancel();
+      await delay(seconds * 1000, undefined, { signal });
+      response = await request();
+    }
+  }
   if (!response.ok) throw new Error(`Groq returned HTTP ${response.status}`);
   const data = await response.json();
   const { say, kind, honest, pressure, returned, leave } = JSON.parse(data.choices[0].message.content);

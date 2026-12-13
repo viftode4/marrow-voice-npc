@@ -59,8 +59,10 @@ export function buildSystem(c, store, { bell, previousBell, restored = false, js
     c.calls > 1 ? `This caller has phoned ${c.calls} times. They are not a stranger.` : 'This is the first time this caller has phoned.',
     facts.length ? 'Things you now trust this caller with:\n- ' + facts.join('\n- ') : 'You trust this caller with nothing yet. You know secrets, but you will not hint at what they are.',
     leftBy.length ? 'Other callers left these messages for whoever phones next; you may pass one on in your own words:\n- ' + leftBy.join('\n- ') : '',
+    'Keep the boat exactly where the current scene puts it. Never invent movement. Do not invent a cause for the outage. If the caller earns a fact, confide it when relevant. Give them a reason to stay on the line.',
+    'Classify the latest caller sentence independently of your own mood. kind means listening, caring, patience, or offering help. honest means admitting uncertainty, disclosing a feeling, or making a sincere commitment. Both can be true. pressure means threats, demanding secrets or rushing. returned requires an accurate memory of an earlier call. leave is empty unless explicitly asked to pass a message on.',
     json
-      ? `Return one JSON object with {"say":"spoken reply",${tagFields}}. All fields except say describe the caller's last sentence. Use real JSON booleans. Only say is spoken.`
+      ? `The transcript is context. Respond to caller. Always output all six fields. Use JSON booleans. For a worried caller offering to stay, for example: {"kind":true,"honest":true,"pressure":false,"returned":false,"leave":"","say":"Stay a minute, then. I can hear the sea better when you talk."} Only say is spoken.`
       : `After your spoken reply, on a new line, output exactly: TAGS {${tagFields}} describing the caller's last sentence. TAGS is never spoken.`,
   ].filter(Boolean).join('\n');
 }

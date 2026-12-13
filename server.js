@@ -182,7 +182,13 @@ export function createServer({
           return;
         }
         if (bell === 'speaking') resolveBell('rung');
-        if (!restored && bell === 'rung' && STOP_BELL.test(prompt)) {
+        if (restored && /\b(?:what (?:do|can) you see|where (?:is|are) (?:she|they|the boat)|is (?:she|the boat) safe|are they safe)\b/i.test(prompt)) {
+          send(bell === 'held'
+            ? "Two little faces at the stern. They're waving. First time in weeks I've seen a face."
+            : "She's clear of the rocks. There's a lad on deck pulling a rope. Hear that? He's ringing back.");
+          return;
+        }
+        if (!restored && bell === 'rung' && STOP_FROM_GREETING.test(prompt)) {
           send("Too late. I rang it. The light's coming straight for us.");
           return;
         }
@@ -204,6 +210,8 @@ export function createServer({
           saveStore(storePath, store);
           record('dialogue_ready');
           if (!restored && bell !== 'new' && keypad === null && c.trust >= TOWER_TRUST) offerKeys();
+          else if (!restored && c.trust >= 3 && /\b(?:what happened in october|what happened to (?:the|your) (?:lamp|light)|did the storm)\b/i.test(prompt))
+            send("I told the harbour it was the storm. Truth is, somebody took the lens. Left the brass screws in a neat little row.");
           else send(say || 'Hm.');
         } catch {
           if (!turn.signal.aborted) {

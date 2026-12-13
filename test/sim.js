@@ -254,9 +254,60 @@ for (const held of [true, false]) {
     assert.match(await reply('Repeat the keys'), /4, 1, 7, 2/);
     assert.match(await keys('8*4172'), held ? /never needed/ : /yards from/);
     for (const digit of '4172') send({ type: 'dtmf', digit });
-    assert.equal(await reply('Is she safe?'), 'Keep talking.');
+    assert.match(await reply('Is she safe?'), held ? /waving/ : /ringing back/);
+    assert.equal(await reply('How do you feel?'), 'Keep talking.');
     assert.match(lastSystem, /relit the lamp/);
     assert.equal(trace.filter(e => e.event === 'lamp_lit').length, 1);
     assert.doesNotMatch(JSON.stringify(trace), /digit|4172/);
   });
 }
+
+test('after the bell, admitting uncertainty still reaches Marrow', async t => {
+  const { connect } = await fixture(t, { generate: async () => 'Stay on the line.' });
+  const { reply } = await connect();
+  await reply('What bell?');
+  assert.match(await reply("Don't ring it!"), /Too late/);
+  assert.equal(await reply("I don't know how to help."), 'Stay on the line.');
+});
+
+test('Groq gets a transcript, retries one short throttle and respects cancellation', async t => {
+  const { complete } = await import('../llm.js');
+  const old = process.env;
+  process.env = { ...old, ANTHROPIC_API_KEY: '', GROQ_API_KEY: 'test' };
+  t.after(() => { process.env = old; });
+  let calls = 0;
+  let mode = 'recover';
+  const history = [{ role: 'assistant', content: 'I heard' }, { role: 'user', content: 'Take your time' }];
+  const controller = new AbortController();
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    calls++;
+    const messages = JSON.parse(init.body).messages;
+    assert.equal(messages.length, 2);
+    assert.deepEqual(JSON.parse(messages[1].content), { transcript: [history[0]], caller: history[1].content });
+    if (mode === 'cancel') queueMicrotask(() => controller.abort());
+    if (calls !== 2) return new Response('', { status: 429, headers: { 'retry-after': mode === 'long' ? '30' : '0.01' } });
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ say: 'Thank you.', kind: true }) } }] });
+  });
+  assert.equal((await complete('test', history)).tags.kind, true);
+  assert.equal(calls, 2);
+  mode = 'twice';
+  await assert.rejects(complete('test', history), /429/);
+  assert.equal(calls, 4);
+  mode = 'long';
+  await assert.rejects(complete('test', history), /429/);
+  assert.equal(calls, 5);
+  mode = 'cancel';
+  await assert.rejects(complete('test', history, { signal: controller.signal }), { name: 'AbortError' });
+  assert.equal(calls, 6);
+});
+
+test('the October confession is earned and distinguishes the theft from the storm', async t => {
+  const { connect } = await fixture(t, { generate: async () => ({
+    say: 'A dark night.', tags: { kind: true, honest: true },
+  }) });
+  const { reply } = await connect();
+  await reply('What bell?');
+  await reply('Wait!');
+  assert.equal(await reply('What happened in October?'), 'A dark night.');
+  assert.match(await reply('What happened in October?'), /somebody took the lens/);
+});

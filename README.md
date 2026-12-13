@@ -50,3 +50,9 @@ node captions.js "$SESSION" 2500 < take.jsonl > scene.vtt
 These WebVTT cues explain the choice. Add spoken captions from the recording separately. Check the cues against the audio before publishing. Server timestamps measure message processing, and the time when someone hears a reply can differ. The tool rejects unresolved scenes and recorded relay or dialogue failures. A playback notification by itself never writes a bell book entry.
 
 MIT licence.
+
+## Rehearse with the dialogue model
+
+With a Groq key configured and no Anthropic key set, run `node test/live.mjs`. This optional check makes real provider requests against your quota. It starts a temporary loopback server and a fresh game store. A simulated caller stops the bell, speaks with Marrow, and presses the digits Marrow actually offered. The caller then returns, checks the bell book and plays the other ending. The check allows nine dialogue turns per call and spaces them six seconds apart. A failed run can reflect provider availability or how the model interpreted the caller.
+
+The numbers printed before each reply are elapsed milliseconds for the local text exchange and the caller's trust level. The rehearsal skips telephone audio, speech recognition and synthesis. Use a real call to check those.
