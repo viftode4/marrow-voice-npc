@@ -38,7 +38,12 @@ async function fixture(t, options = {}) {
       return frame.token;
     };
     send({ type: 'setup', from });
-    return { send, reply, hangUp: async () => {
+    const keys = async digits => {
+      const response = once(ws, 'message');
+      for (const digit of digits) send({ type: 'dtmf', digit });
+      return JSON.parse((await response)[0]).token;
+    };
+    return { send, reply, keys, hangUp: async () => {
       const closed = once(ws, 'close');
       ws.close();
       await closed;
@@ -51,7 +56,7 @@ test('two callers hear different outcomes depending on when they interrupt', { t
   const { connect, host } = await fixture(t);
   const twiml = await (await fetch(`http://${host}/twiml`)).text();
   assert.match(twiml, /ttsProvider="Google" voice="en-GB-Neural2-B"/);
-  assert.match(twiml, /reportInputDuringAgentSpeech="speech"/);
+  assert.match(twiml, /dtmfDetection="true" reportInputDuringAgentSpeech="any"/);
   for (const beforeBell of [true, false]) {
     const { send, reply } = await connect();
     const warning = await reply("What's that bell for?");
@@ -97,6 +102,7 @@ test('the model gets the heard fragment and sees no unearned door code', async t
     'What did you hear?', 'The rain has begun.', 'The rain?',
   ]);
   assert.doesNotMatch(seen[1].system, /4-1-7-2|third stone|took the lens/);
+  assert.doesNotMatch(buildSystem({ trust: 9, calls: 2 }, { notes: [] }, { bell: 'new' }), /4-1-7-2/);
   assert.match(buildSystem({ trust: 9, calls: 1 }, { notes: [] }), /4-1-7-2/);
 });
 
@@ -227,3 +233,30 @@ test('cue timing follows the chosen warning offset and rejects failed takes', ()
   rows[2].event = 'relay_error';
   assert.throws(() => captions(rows, 'take', 0));
 });
+
+for (const held of [true, false]) {
+  test(`tower keypad closes the ${held ? 'held' : 'rung'} story only after trust`, { timeout: 5000 }, async t => {
+    const trace = [];
+    let lastSystem;
+    const { connect } = await fixture(t, { trace: e => trace.push(e), generate: async system => {
+      lastSystem = system;
+      return { say: 'Keep talking.', tags: { kind: true, honest: true } };
+    } });
+    const { send, reply, keys } = await connect();
+    await reply('What bell?');
+    if (held) send({ type: 'interrupt', utteranceUntilInterrupt: 'A boat' });
+    if (held) await reply('Wait!');
+    for (const digit of '4172') send({ type: 'dtmf', digit });
+    for (let i = 0; i < 4; i++) assert.equal(await reply('Take your time.'), 'Keep talking.');
+    assert.doesNotMatch(lastSystem, /4-1-7-2/);
+    assert.match(await reply('I am listening.'), /4, 1, 7, 2/);
+    assert.match(await keys('4173'), /locked/);
+    assert.match(await reply('Repeat the keys'), /4, 1, 7, 2/);
+    assert.match(await keys('8*4172'), held ? /never needed/ : /yards from/);
+    for (const digit of '4172') send({ type: 'dtmf', digit });
+    assert.equal(await reply('Is she safe?'), 'Keep talking.');
+    assert.match(lastSystem, /relit the lamp/);
+    assert.equal(trace.filter(e => e.event === 'lamp_lit').length, 1);
+    assert.doesNotMatch(JSON.stringify(trace), /digit|4172/);
+  });
+}

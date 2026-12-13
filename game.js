@@ -4,11 +4,13 @@
 import fs from 'node:fs';
 import { dirname } from 'node:path';
 
+export const TOWER_CODE = '4172';
+export const TOWER_TRUST = 9;
 export const TIERS = [
   { at: 0,  fact: null },
   { at: 3,  fact: 'The lamp did not break. Someone took the lens on the night of the storm, in October.' },
   { at: 6,  fact: 'The lens is hidden in the bell tower behind the third stone from the left.' },
-  { at: 9,  fact: 'The door code to the bell tower is 4-1-7-2. Marrow has never told anyone.' },
+  { at: TOWER_TRUST, fact: `The tower door opens when the caller presses ${TOWER_CODE.split('').join('-')} on the phone keypad. Only a keypad event can open it.` },
 ];
 
 export function loadStore(file) {
@@ -41,8 +43,8 @@ export function unlocked(c) { return TIERS.filter(t => t.fact && c.trust >= t.at
 
 export const tagFields = '"kind":bool,"honest":bool,"pressure":bool,"returned":bool,"leave":"message the caller wants passed on, or empty"';
 
-export function buildSystem(c, store, { bell, previousBell, json = false } = {}) {
-  const facts = unlocked(c);
+export function buildSystem(c, store, { bell, previousBell, restored = false, json = false } = {}) {
+  const facts = unlocked(bell === 'new' ? { ...c, trust: Math.min(c.trust, TOWER_TRUST - 1) } : c);
   const leftBy = store.notes.slice(-3).map(n => n.text);
   return [
     'You are Marrow, 71, night warden of a lighthouse whose light went out in October. You are on the phone.',
@@ -51,8 +53,9 @@ export function buildSystem(c, store, { bell, previousBell, json = false } = {})
     previousBell === 'held' ? 'On an earlier call this caller stopped you from ringing. The light stood still then. Tonight is a fresh encounter.' : '',
     previousBell === 'rung' ? 'On an earlier call you rang and the light approached. Tonight is a fresh encounter.' : '',
     bell === 'new' ? 'Your hand is on the rope. The bell has not rung tonight. Do not ring it yourself.' : '',
-    bell === 'held' ? 'In this call you took your hand off the bell rope without ringing it. The light on the water stopped moving and remains visible. It is separate from the lighthouse lamp.' : '',
-    bell === 'rung' ? 'In this call you already rang the bell, and the light is coming straight toward the lighthouse.' : '',
+    restored ? 'Tonight the caller opened the tower. You fitted the lens and relit the lamp. The boat is safe. Stay in this moment.' : '',
+    !restored && bell === 'held' ? 'In this call you took your hand off the bell rope without ringing it. The light on the water stopped moving and remains visible. It is separate from the lighthouse lamp.' : '',
+    !restored && bell === 'rung' ? 'In this call you already rang the bell, and the light is coming straight toward the lighthouse.' : '',
     c.calls > 1 ? `This caller has phoned ${c.calls} times. They are not a stranger.` : 'This is the first time this caller has phoned.',
     facts.length ? 'Things you now trust this caller with:\n- ' + facts.join('\n- ') : 'You trust this caller with nothing yet. You know secrets, but you will not hint at what they are.',
     leftBy.length ? 'Other callers left these messages for whoever phones next; you may pass one on in your own words:\n- ' + leftBy.join('\n- ') : '',

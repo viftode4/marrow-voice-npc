@@ -2,7 +2,7 @@ import http from 'node:http';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
-import { loadStore, saveStore, caller, applyTags, buildSystem, splitReply } from './game.js';
+import { loadStore, saveStore, caller, applyTags, buildSystem, splitReply, TOWER_CODE, TOWER_TRUST } from './game.js';
 import { complete, usesGroq } from './llm.js';
 
 const GREETING = "Lighthouse. There's a light out past the rocks. I've got my hand on the bell rope.";
@@ -45,7 +45,7 @@ export function createServer({
     const host = publicHost || 'localhost';
     res.setHeader('content-type', 'text/xml');
     res.end(`<?xml version="1.0" encoding="UTF-8"?><Response><Connect>
-<ConversationRelay url="wss://${host}/relay" welcomeGreeting="${GREETING}" ttsProvider="Google" voice="en-GB-Neural2-B" language="en-GB" interruptible="speech" welcomeGreetingInterruptible="speech" reportInputDuringAgentSpeech="speech" echoPromptFiltering="true"${trace ? ' events="tokens-played"' : ''}/>
+<ConversationRelay url="wss://${host}/relay" welcomeGreeting="${GREETING}" ttsProvider="Google" voice="en-GB-Neural2-B" language="en-GB" interruptible="speech" welcomeGreetingInterruptible="speech" dtmfDetection="true" reportInputDuringAgentSpeech="any" echoPromptFiltering="true"${trace ? ' events="tokens-played"' : ''}/>
 </Connect></Response>`);
   });
   const wss = new WebSocketServer({
@@ -57,6 +57,7 @@ export function createServer({
 
   wss.on('connection', ws => {
     let c, previousBell, pending, speaking, bell = 'new';
+    let keypad = null, restored = false;
     const history = [];
     const session = trace && randomUUID();
     const start = performance.now();
@@ -72,6 +73,11 @@ export function createServer({
       } catch {
         console.warn('Could not persist bell outcome.');
       }
+    }
+
+    function offerKeys() {
+      keypad = '';
+      send(`I'll trust you with this. On your phone, press ${TOWER_CODE.split('').join(', ')}. That opens the tower. I'll get the lens.`);
     }
 
     function send(text, isBell = false) {
@@ -105,6 +111,23 @@ export function createServer({
           send('The line is bad tonight. Try me again.');
           ws.close(1011);
         }
+      } else if (m.type === 'dtmf' && keypad !== null && typeof m.digit === 'string') {
+        if (m.digit === '*') keypad = '';
+        if (!/^[0-9]$/.test(m.digit)) return;
+        keypad += m.digit;
+        if (keypad.length < TOWER_CODE.length) return;
+        pending?.abort();
+        if (keypad !== TOWER_CODE) {
+          keypad = '';
+          send("Still locked. Try those four keys again.");
+          return;
+        }
+        keypad = null;
+        restored = true;
+        record('lamp_lit');
+        send(bell === 'held'
+          ? "That's the latch. Here goes the lens. Oh, look at her. She's turning away from the rocks. We never needed the bell."
+          : "Door's open. I've got the lens in. There's the beam! She was yards from the rocks. She's turning now.");
       } else if (m.type === 'info' && c && trace) {
         // Diagnostic only. Do not equate an info frame with completed playback.
         record('info', { valueType: typeof m.value });
@@ -159,15 +182,20 @@ export function createServer({
           return;
         }
         if (bell === 'speaking') resolveBell('rung');
-        if (bell === 'rung' && STOP_BELL.test(prompt)) {
+        if (!restored && bell === 'rung' && STOP_BELL.test(prompt)) {
           send("Too late. I rang it. The light's coming straight for us.");
           return;
         }
 
+        if (!restored && bell !== 'new' && c.trust >= TOWER_TRUST &&
+            (keypad === null || /\b(?:code|keys|repeat|again)\b/i.test(prompt))) {
+          offerKeys();
+          return;
+        }
         const turn = new AbortController();
         pending = turn;
         try {
-          const system = buildSystem(c, store, { bell, previousBell, json: generate === complete && usesGroq() });
+          const system = buildSystem(c, store, { bell, previousBell, restored, json: generate === complete && usesGroq() });
           const reply = await generate(system, history.slice(), { signal: turn.signal });
           const { say, tags } = typeof reply === 'string' ? splitReply(reply) : reply;
           if (turn.signal.aborted) return;
@@ -175,7 +203,8 @@ export function createServer({
           if (tags.leave) store.notes.push({ text: String(tags.leave).slice(0, 200) });
           saveStore(storePath, store);
           record('dialogue_ready');
-          send(say || 'Hm.');
+          if (!restored && bell !== 'new' && keypad === null && c.trust >= TOWER_TRUST) offerKeys();
+          else send(say || 'Hm.');
         } catch {
           if (!turn.signal.aborted) {
             record('dialogue_failed');
