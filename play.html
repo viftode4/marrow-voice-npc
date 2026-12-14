@@ -1,0 +1,47 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Call Marrow</title>
+<style>
+body{margin:0;background:#0b1420;color:#d8e4ee;font:18px/1.5 Georgia,serif;display:grid;place-items:center;min-height:100vh}
+main{max-width:34rem;padding:1.5rem}h1{font-weight:400;letter-spacing:.05em}
+button{font:inherit;background:#e8c46a;color:#1a1305;border:0;border-radius:.4rem;padding:.7rem 1.2rem;margin:.2rem}
+#log{min-height:9rem;border-left:3px solid #35506b;padding-left:1rem;margin:1rem 0}.m{color:#e8c46a}.u{color:#9fc3e0}
+#keys button{width:3.2rem;background:#35506b;color:#fff}small{color:#7d93a6}
+</style>
+<main><h1>Marrow</h1>
+<p>A lighthouse keeper on a bad line. Talk to him. Cut in while he is speaking: he notices, and what he heard changes what happens. Use Chrome or Edge with a microphone, or type.</p>
+<button id=go>Pick up the phone</button><button id=hang hidden>Hang up</button>
+<div id=log></div>
+<form id=f hidden><input id=t size=28 placeholder="or type and press Enter" autocomplete=off> <button>Say</button></form>
+<div id=keys hidden><small>Keypad (he may ask for four keys):</small><br></div>
+<small>Same game server as the phone line. No account, no recording kept by this page.</small></main>
+<script>
+const $=id=>document.getElementById(id),log=$('log');
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let ws,rec,said='',utter=null,live=false;
+for(const d of '123456789*0#')$('keys').insertAdjacentHTML('beforeend',`<button data-d="${d}">${d}</button>`);
+$('keys').onclick=e=>{const d=e.target.dataset?.d;if(d&&ws)ws.send(JSON.stringify({type:'dtmf',digit:d}))};
+function line(c,t){log.insertAdjacentHTML('beforeend',`<div class=${c}></div>`);log.lastChild.textContent=(c=='m'?'Marrow: ':'You: ')+t;}
+function id(){let v=localStorage.marrow;if(!v)v=localStorage.marrow='+999'+String(Math.random()).slice(2,12);return v}
+function stopSpeech(){if(utter){const heard=said;speechSynthesis.cancel();utter=null;
+  if(ws?.readyState==1)ws.send(JSON.stringify({type:'interrupt',utteranceUntilInterrupt:heard}))}}
+function speak(text){said='';speechSynthesis.cancel();const u=utter=new SpeechSynthesisUtterance(text);u.lang='en-GB';u.rate=.95;
+  const v=speechSynthesis.getVoices().find(v=>/en-GB/.test(v.lang));if(v)u.voice=v;
+  u.onboundary=e=>{said=text.slice(0,e.charIndex+(e.charLength||0))};u.onend=()=>{if(utter===u)utter=null};
+  speechSynthesis.speak(u)}
+function user(t){t=t.trim();if(!t)return;line('u',t);if(ws?.readyState==1)ws.send(JSON.stringify({type:'prompt',voicePrompt:t,lang:'en-GB',last:true}))}
+$('go').onclick=()=>{
+  ws=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host+'/web');
+  ws.onopen=()=>{ws.send(JSON.stringify({type:'setup',from:id()}));live=true;
+    $('go').hidden=true;$('hang').hidden=false;$('f').hidden=false;$('keys').hidden=false;
+    const g="Marrow here. Who's that on the line?";line('m',g);speak(g);
+    if(SR){rec=new SR();rec.lang='en-GB';rec.continuous=true;rec.interimResults=true;
+      rec.onresult=e=>{const r=e.results[e.results.length-1];
+        if(utter&&r[0].transcript.trim().length>2)stopSpeech();
+        if(r.isFinal)user(r[0].transcript)};
+      rec.onend=()=>{if(live)try{rec.start()}catch{}};try{rec.start()}catch{}}};
+  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type=='text'&&m.token){line('m',m.token);speak(m.token)}};
+  ws.onclose=()=>{live=false;rec?.stop();speechSynthesis.cancel();$('go').hidden=false;$('hang').hidden=true};
+};
+$('hang').onclick=()=>ws?.close();
+$('f').onsubmit=e=>{e.preventDefault();stopSpeech();user($('t').value);$('t').value=''};
+</script>

@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { readFileSync } from 'node:fs';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -52,7 +53,13 @@ export function createServer({
   }
   const store = loadStore(storePath);
   const server = http.createServer((req, res) => {
-    if (req.url.split('?')[0] !== '/twiml') {
+    const route = req.url.split('?')[0];
+    if (route === '/play') {
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      res.end(readFileSync(new URL('./play.html', import.meta.url)));
+      return;
+    }
+    if (route !== '/twiml') {
       res.writeHead(404).end();
       return;
     }
@@ -62,11 +69,14 @@ export function createServer({
 <ConversationRelay url="wss://${host}/relay" welcomeGreeting="${GREETING}" ttsProvider="Google" voice="en-GB-Neural2-B" language="en-GB" interruptible="speech" welcomeGreetingInterruptible="speech" dtmfDetection="true" reportInputDuringAgentSpeech="any" echoPromptFiltering="true"${trace ? ' events="tokens-played"' : ''}/>
 </Connect></Response>`);
   });
-  const wss = new WebSocketServer({
-    server,
-    path: '/relay',
-    maxPayload: 16_384,
-    verifyClient: ({ req }) => !publicHost || validUpgrade(req.headers['x-twilio-signature'], publicHost, authToken),
+  // /relay is Twilio's (signed). /web is the browser page at /play: same game, no phone, no stored identity.
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 16_384 });
+  server.on('upgrade', (req, socket, head) => {
+    const route = req.url.split('?')[0];
+    const ok = route === '/web' || (route === '/relay' &&
+      (!publicHost || validUpgrade(req.headers['x-twilio-signature'], publicHost, authToken)));
+    if (!ok) { socket.write(route === '/relay' ? 'HTTP/1.1 401 Unauthorized\r\n\r\n' : 'HTTP/1.1 404 Not Found\r\n\r\n'); socket.destroy(); return; }
+    wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req));
   });
 
   wss.on('connection', ws => {
